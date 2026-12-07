@@ -1,0 +1,10 @@
+@tailwind base;@tailwind components;@tailwind utilities;
+body{@apply bg-ivory text-charcoal font-sans}
+@layer components{
+.btn-gold{@apply inline-block bg-gold text-royal font-semibold px-6 py-3 rounded-sm hover:brightness-110 transition text-sm tracking-wide}
+.btn-outline{@apply inline-block border border-gold text-gold px-6 py-3 rounded-sm hover:bg-gold hover:text-royal transition text-sm tracking-wide}
+.h2{@apply font-serif text-3xl md:text-4xl font-bold text-royal}
+.wrap{@apply max-w-7xl mx-auto px-4 sm:px-6}}
+@keyframes pageIn{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+.animate-page-in{animation:pageIn .18s ease-out both}
+@media (prefers-reduced-motion:reduce){.animate-page-in{animation:none}}
