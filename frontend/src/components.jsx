@@ -7,15 +7,15 @@ export function Img({src,alt,className='',eager=false}){
   return <img src={src} alt={alt} loading={eager?'eager':'lazy'} decoding="async" onError={()=>setBad(true)} className={`${className} bg-royal/10`}/>;
 }
 export function Navbar(){
-  const {count,setCartOpen,currency,setCurrency,query,setQuery,user,logout}=useStore();
+  const {count,setCartOpen,currency,setCurrency,query,setQuery,user,logout,processingOrders}=useStore();
   const [open,setOpen]=useState(false);const nav=useNavigate();const loc=useLocation();
   useEffect(()=>{setOpen(false)},[loc.pathname,loc.search]);
-  const links=[['/','Home'],['/about','About'],['/products','Products'],['/contact','Contact']];
+  const links=[['/','Home'],['/about','About'],['/products','Products'],['/track','Track Order'],['/contact','Contact']];
   const cls=({isActive})=>`py-2 text-sm tracking-wide transition-colors hover:text-gold ${isActive?'text-gold':'text-white'}`;
   const onSame=(t)=>{setOpen(false);if(loc.pathname===t)window.scrollTo({top:0,behavior:'smooth'})};
   return <header className="sticky top-0 z-40 bg-royal border-b border-gold/40"><div className="wrap flex items-center gap-3 h-20">
 <Link to="/" onClick={()=>onSame('/')}><img src="/logo.png" alt="Barveen Palace" decoding="async" className="h-16 w-16 object-contain"/></Link>
-<nav className="hidden md:flex gap-6 ml-4">{links.map(([t,l])=><NavLink key={t} to={t} end={t==='/'} onClick={()=>onSame(t)} className={cls}>{l}</NavLink>)}</nav>
+<nav className="hidden md:flex gap-6 ml-4">{links.map(([t,l])=><NavLink key={t} to={t} end={t==='/'} onClick={()=>onSame(t)} className={cls}>{l}{t==='/track'&&processingOrders.length>0&&<span className="ml-1.5 inline-block w-2 h-2 rounded-full bg-gold align-middle" title="Order processing"/>}</NavLink>)}</nav>
 <form className="flex-1 max-w-xs ml-auto" onSubmit={e=>{e.preventDefault();nav('/products')}}>
 <input aria-label="Search products" value={query} onChange={e=>{setQuery(e.target.value);if(loc.pathname!=='/products')nav('/products')}} placeholder="Search products…" className="w-full bg-charcoal text-white placeholder-white/50 text-sm px-3 py-2 rounded-sm border border-gold/30 focus:outline-none focus:border-gold"/></form>
 <select aria-label="Currency" value={currency} onChange={e=>setCurrency(e.target.value)} className="bg-charcoal text-gold text-sm px-2 py-2 rounded-sm border border-gold/30"><option value="INR">₹ INR</option><option value="USD">$ USD</option></select>
@@ -101,6 +101,21 @@ export function DetailModal({p,onClose}){
 }
 export function Footer(){return <footer className="bg-royal text-white/80 mt-20 border-t border-gold/40"><div className="wrap py-12 grid gap-8 md:grid-cols-3">
 <div><img src="/logo.png" alt="Barveen Palace" loading="lazy" decoding="async" className="h-28 w-28 object-contain"/><p className="text-sm mt-3">Step into Barveen Palace, where endless collections await. Come in and explore!</p></div>
-<div><h4 className="font-serif text-gold text-xl mb-3">Quick Links</h4><ul className="space-y-2 text-sm">{[['/','Home'],['/about','About'],['/products','Products'],['/contact','Contact']].map(([t,l])=><li key={t}><Link className="hover:text-gold" to={t} onClick={()=>window.scrollTo({top:0,behavior:'smooth'})}>{l}</Link></li>)}</ul></div>
+<div><h4 className="font-serif text-gold text-xl mb-3">Quick Links</h4><ul className="space-y-2 text-sm">{[['/','Home'],['/about','About'],['/products','Products'],['/track','Track Order'],['/contact','Contact'],['/admin','Admin']].map(([t,l])=><li key={t}><Link className="hover:text-gold" to={t} onClick={()=>window.scrollTo({top:0,behavior:'smooth'})}>{l}</Link></li>)}</ul></div>
 <div><h4 className="font-serif text-gold text-xl mb-3">Contact</h4><p className="text-sm">hello@barveenpalace.example<br/>+91 00000 00000</p></div></div>
 <p className="text-center text-xs py-4 border-t border-gold/20">© {new Date().getFullYear()} BARVEEN PALACE. All rights reserved.</p></footer>}
+
+export function OrderNotificationBar(){
+  const {processingOrders}=useStore();
+  const {pathname}=useLocation();
+  if(!processingOrders.length||pathname==='/track'||pathname==='/admin')return null;
+  const ids=processingOrders.map(o=>o.id).join(', ');
+  return (
+    <div role="status" className="bg-gold text-royal text-sm border-b border-royal/20">
+      <div className="wrap py-2 flex flex-wrap items-center justify-between gap-2">
+        <p className="font-medium">Order update: <strong>{ids}</strong> {processingOrders.length===1?'is':'are'} now <strong>Processing</strong>.</p>
+        <Link to="/track" className="font-semibold underline hover:opacity-80">Track Order →</Link>
+      </div>
+    </div>
+  );
+}

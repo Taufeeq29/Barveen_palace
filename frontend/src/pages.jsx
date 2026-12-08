@@ -1,5 +1,5 @@
-import {useState} from 'react';import {Link,Navigate,useLocation,useNavigate,useSearchParams} from 'react-router-dom';
-import {CATS,PRODUCTS,HERO,ABOUT_IMG,IMG,TESTIMONIALS,unsplashUrl,imgUrl} from './data.js';import {useStore} from './store.jsx';
+import {useEffect,useState} from 'react';import {Link,Navigate,useLocation,useNavigate,useSearchParams} from 'react-router-dom';
+import {API_BASE,CATS,PRODUCTS,HERO,ABOUT_IMG,IMG,TESTIMONIALS,unsplashUrl,imgUrl} from './data.js';import {useStore} from './store.jsx';
 import {Img,ProductCard,DetailModal} from './components.jsx';
 const Grid=({list,onView,eagerCount=0})=><div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">{list.map((p,i)=><ProductCard key={p.id} p={p} onView={onView} eager={i<eagerCount}/>)}</div>;
 const Title=({k,t})=><div className="text-center mb-10"><p className="text-gold uppercase tracking-[.3em] text-xs">{k}</p><h2 className="h2 mt-2">{t}</h2></div>;
@@ -49,7 +49,7 @@ return <><section className="bg-royal text-center py-14 px-4"><h1 className="fon
 <div className="bg-royal text-white p-8"><h2 className="font-serif text-3xl text-gold">Get in Touch</h2><ul className="mt-5 space-y-3 text-white/80"><li>✉ hello@barveenpalace.example</li><li>☎ +91 00000 00000</li><li>⌂ Barveen Palace, Your City, India</li></ul>
 <h3 className="font-serif text-xl text-gold mt-8">Follow Us</h3><div className="flex gap-3 mt-3">{[['Instagram','https://instagram.com'],['Facebook','https://facebook.com'],['X','https://x.com']].map(([n,u])=><a key={n} href={u} target="_blank" rel="noreferrer" className="btn-outline !py-2">{n}</a>)}</div></div></div></>}
 export function Login(){
-  const {user,login,logout,count,subtotal,money}=useStore();
+  const {user,login,register,logout,count,subtotal,money}=useStore();
   const loc=useLocation();const nav=useNavigate();
   const pendingOrder=Boolean(loc.state?.pendingOrder);
   const redirectTo=loc.state?.from||(count>0?'/checkout':'/');
@@ -65,7 +65,13 @@ export function Login(){
     if(form.password.length<6)n.password='Password must be at least 6 characters.';
     setErr(n);
     if(Object.keys(n).length)return;
-    login({name:mode==='register'?form.name:'',email:form.email});
+    const res=mode==='register'
+      ?register({name:form.name,email:form.email,password:form.password})
+      :login({email:form.email,password:form.password});
+    if(!res.ok){
+      setErr({auth:res.error});
+      return;
+    }
     nav(redirectTo,{replace:true});
   };
   return <>
@@ -118,7 +124,8 @@ export function Login(){
             <button type="submit" className="btn-gold w-full text-center">
               {pendingOrder?(mode==='signin'?'Sign In & Continue to Order':'Create Account & Continue to Order'):(mode==='signin'?'Sign In':'Create Account')}
             </button>
-            <p className="text-xs text-charcoal/60 text-center">Demo login: any valid email and 6+ character password works.</p>
+            {err.auth&&<p role="alert" className="text-red-700 bg-red-50 border border-red-200 px-3 py-2 text-sm text-center">{err.auth}</p>}
+            <p className="text-xs text-charcoal/60 text-center">Only registered members can sign in. New here? Switch to Create Account.</p>
           </form>
         </div>
       )}
@@ -167,7 +174,10 @@ export function Checkout(){
             <p>Payment: {order.shipping.payment==='cod'?'Cash on Delivery':'Card (Demo)'}</p>
           </div>
           <p className="text-xs text-charcoal/60 text-center">Demo store: no payment was charged and no physical order was dispatched.</p>
-          <div className="text-center pt-2"><Link to="/products" className="btn-gold">Continue Shopping</Link></div>
+          <div className="flex flex-wrap gap-3 justify-center pt-2">
+            <Link to="/track" className="btn-gold">Track Your Order</Link>
+            <Link to="/products" className="border border-royal px-6 py-3 text-sm font-semibold hover:bg-royal hover:text-gold transition">Continue Shopping</Link>
+          </div>
         </div>
       </div>
     </>;
@@ -181,7 +191,7 @@ export function Checkout(){
       </div>
     </>;
   }
-  const submit=e=>{
+  const submit=async e=>{
     e.preventDefault();
     const n={};
     if(!form.name.trim())n.name='Please enter recipient name.';
@@ -192,7 +202,21 @@ export function Checkout(){
     setErr(n);
     if(Object.keys(n).length)return;
     const id='BP-'+Math.random().toString(36).slice(2,8).toUpperCase();
-    setOrder({id,email:user.email,items:[...items],total:subtotal,shipping:{...form}});
+    const payload={id,email:user.email,items:[...items],total:subtotal,shipping:{...form},status:'Pending',createdAt:new Date().toISOString()};
+    try{
+      const r=await fetch(`${API_BASE}/api/orders`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+      if(r.ok){
+        const data=await r.json();
+        setOrder(data.order||payload);
+        clearCart();
+        return;
+      }
+    }catch{}
+    try{
+      const prev=JSON.parse(localStorage.getItem('bp_orders')||'[]');
+      localStorage.setItem('bp_orders',JSON.stringify([payload,...prev]));
+    }catch{}
+    setOrder(payload);
     clearCart();
   };
   return <>
@@ -260,6 +284,290 @@ export function Checkout(){
           <div className="flex justify-between font-bold text-lg text-royal pt-1"><span>Total</span><span>{money(subtotal)}</span></div>
         </div>
       </aside>
+    </div>
+  </>;
+}
+
+const ORDER_STATUSES=['Pending','Processing','Shipped','Delivered','Cancelled'];
+const STATUS_STYLE={
+  Pending:'bg-amber-100 text-amber-900 border-amber-300',
+  Processing:'bg-blue-100 text-blue-900 border-blue-300',
+  Shipped:'bg-indigo-100 text-indigo-900 border-indigo-300',
+  Delivered:'bg-emerald-100 text-emerald-900 border-emerald-300',
+  Cancelled:'bg-red-100 text-red-900 border-red-300'
+};
+export function Admin(){
+  const {money}=useStore();
+  const [authed,setAuthed]=useState(()=>{try{return sessionStorage.getItem('bp_admin_ok')==='1'}catch{return false}});
+  const [pass,setPass]=useState('');
+  const [passErr,setPassErr]=useState('');
+  const [orders,setOrders]=useState([]);
+  const [loading,setLoading]=useState(false);
+  const [apiMode,setApiMode]=useState('api');
+  const [filter,setFilter]=useState('All');
+  const [search,setSearch]=useState('');
+
+  const loadOrders=async()=>{
+    setLoading(true);
+    try{
+      const r=await fetch(`${API_BASE}/api/orders`);
+      if(r.ok){
+        const data=await r.json();
+        setOrders(Array.isArray(data.orders)?data.orders:[]);
+        setApiMode('api');
+        setLoading(false);
+        return;
+      }
+    }catch{}
+    try{
+      const local=JSON.parse(localStorage.getItem('bp_orders')||'[]');
+      setOrders(Array.isArray(local)?local:[]);
+    }catch{setOrders([])}
+    setApiMode('local');
+    setLoading(false);
+  };
+
+  useEffect(()=>{if(authed)loadOrders()},[authed]);
+
+  const signIn=e=>{
+    e.preventDefault();
+    if(pass==='admin123'){
+      try{sessionStorage.setItem('bp_admin_ok','1')}catch{}
+      setAuthed(true);setPassErr('');
+    }else setPassErr('Invalid admin passcode.');
+  };
+
+  const updateStatus=async(id,status)=>{
+    setOrders(prev=>prev.map(o=>o.id===id?{...o,status}:o));
+    if(apiMode==='api'){
+      try{
+        await fetch(`${API_BASE}/api/orders/${encodeURIComponent(id)}`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({status})});
+        return;
+      }catch{}
+    }
+    try{
+      const next=orders.map(o=>o.id===id?{...o,status}:o);
+      localStorage.setItem('bp_orders',JSON.stringify(next));
+    }catch{}
+  };
+
+  const deleteOrder=async id=>{
+    const next=orders.filter(o=>o.id!==id);
+    setOrders(next);
+    if(apiMode==='api'){
+      try{
+        await fetch(`${API_BASE}/api/orders/${encodeURIComponent(id)}`,{method:'DELETE'});
+        return;
+      }catch{}
+    }
+    try{localStorage.setItem('bp_orders',JSON.stringify(next))}catch{}
+  };
+
+  if(!authed){
+    return <>
+      <section className="bg-royal text-center py-14 px-4"><h1 className="font-serif text-5xl font-bold text-gold">Admin Order Tracker</h1><p className="text-white/80 mt-2 text-sm">Authorized store administrators only.</p></section>
+      <div className="wrap py-14 max-w-md">
+        <form onSubmit={signIn} className="bg-white border border-gold/40 p-8 space-y-4">
+          <h2 className="font-serif text-2xl font-bold text-royal">Admin Sign In</h2>
+          <div>
+            <label className="block text-sm font-medium mb-1" htmlFor="admin-pass">Passcode</label>
+            <input id="admin-pass" type="password" value={pass} onChange={e=>setPass(e.target.value)} placeholder="Enter admin passcode" className="w-full border border-charcoal/30 p-3 bg-white focus:outline-none focus:border-gold"/>
+            {passErr&&<p className="text-red-700 text-sm mt-1">{passErr}</p>}
+          </div>
+          <button type="submit" className="btn-gold w-full text-center">Open Dashboard</button>
+          <p className="text-xs text-charcoal/60 text-center">Demo passcode: <code>admin123</code></p>
+        </form>
+      </div>
+    </>;
+  }
+
+  const q=search.trim().toLowerCase();
+  const visible=orders.filter(o=>(filter==='All'||o.status===filter)&&(!q||o.id.toLowerCase().includes(q)||o.email?.toLowerCase().includes(q)||o.shipping?.name?.toLowerCase().includes(q)));
+  const revenue=orders.filter(o=>o.status!=='Cancelled').reduce((s,o)=>s+(Number(o.total)||0),0);
+
+  return <>
+    <section className="bg-royal text-center py-12 px-4">
+      <h1 className="font-serif text-4xl md:text-5xl font-bold text-gold">Admin Order Tracker</h1>
+      <p className="text-white/80 mt-2 text-sm">Monitor, filter, and update customer orders in real time.</p>
+    </section>
+    <div className="wrap py-10 space-y-8">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <span className={`text-xs font-semibold px-3 py-1 border rounded-sm ${apiMode==='api'?'bg-emerald-50 text-emerald-800 border-emerald-300':'bg-amber-50 text-amber-800 border-amber-300'}`}>
+          {apiMode==='api'?'Backend API Connected (/api/orders)':'Local Browser Fallback (Backend Offline)'}
+        </span>
+        <div className="flex gap-2">
+          <button onClick={loadOrders} className="border border-royal px-4 py-2 text-sm hover:bg-royal hover:text-gold transition">{loading?'Refreshing…':'Refresh'}</button>
+          <button onClick={()=>{try{sessionStorage.removeItem('bp_admin_ok')}catch{}setAuthed(false)}} className="text-sm underline text-charcoal/70 px-3 py-2">Lock</button>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+        {[
+          ['Total Orders',orders.length],
+          ['Pending',orders.filter(o=>o.status==='Pending').length],
+          ['Delivered',orders.filter(o=>o.status==='Delivered').length],
+          ['Revenue',money(revenue)]
+        ].map(([label,val])=>(
+          <div key={label} className="bg-white border border-gold/30 p-5">
+            <p className="text-xs uppercase tracking-widest text-charcoal/60">{label}</p>
+            <p className="font-serif text-3xl font-bold text-royal mt-1">{val}</p>
+          </div>
+        ))}
+      </div>
+
+      <div className="flex flex-wrap gap-2 items-center">
+        {['All',...ORDER_STATUSES].map(s=>(
+          <button key={s} onClick={()=>setFilter(s)} className={`px-3 py-1.5 text-sm border ${filter===s?'bg-royal text-gold border-royal':'border-charcoal/30 hover:border-gold'}`}>{s}</button>
+        ))}
+        <input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search order ID, name, email…" className="ml-auto border border-charcoal/30 px-3 py-2 text-sm bg-white w-full sm:w-64 focus:outline-none focus:border-gold"/>
+      </div>
+
+      {visible.length===0?(
+        <div className="bg-white border border-gold/30 p-12 text-center text-charcoal/70">
+          <p className="font-serif text-2xl text-royal">No orders found</p>
+          <p className="text-sm mt-1">Orders placed through Checkout will appear here automatically.</p>
+        </div>
+      ):(
+        <div className="space-y-4">
+          {visible.map(o=>(
+            <div key={o.id} className="bg-white border border-gold/30 p-6 grid gap-4 md:grid-cols-4 items-start">
+              <div>
+                <p className="font-serif text-xl font-bold text-royal">{o.id}</p>
+                <p className="text-xs text-charcoal/60 mt-0.5">{o.createdAt?new Date(o.createdAt).toLocaleString():''}</p>
+                <span className={`inline-block mt-2 text-xs font-semibold px-2.5 py-0.5 border ${STATUS_STYLE[o.status]||STATUS_STYLE.Pending}`}>{o.status||'Pending'}</span>
+              </div>
+              <div className="text-sm">
+                <p className="font-semibold text-royal">{o.shipping?.name}</p>
+                <p className="text-charcoal/70">{o.email}</p>
+                <p className="text-charcoal/70">{o.shipping?.phone}</p>
+                <p className="text-charcoal/60 text-xs mt-1">{o.shipping?.address}, {o.shipping?.city} {o.shipping?.pincode}</p>
+              </div>
+              <div className="text-sm space-y-1">
+                {o.items?.map(i=>(
+                  <p key={i.id}>{i.name} × {i.qty}</p>
+                ))}
+                <p className="font-bold text-royal pt-1">Total: {money(o.total)}</p>
+              </div>
+              <div className="flex flex-col gap-2 md:items-end">
+                <label className="text-xs text-charcoal/60">Update Status</label>
+                <select value={o.status||'Pending'} onChange={e=>updateStatus(o.id,e.target.value)} className="border border-charcoal/30 px-3 py-1.5 text-sm bg-white">
+                  {ORDER_STATUSES.map(s=><option key={s} value={s}>{s}</option>)}
+                </select>
+                <button onClick={()=>deleteOrder(o.id)} className="text-xs text-red-700 underline mt-1">Delete Order</button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  </>;
+}
+
+const TRACK_STEPS=['Pending','Processing','Shipped','Delivered'];
+export function TrackOrders(){
+  const {user,money,refreshNotifications}=useStore();
+  const [orders,setOrders]=useState([]);
+  const [loading,setLoading]=useState(true);
+  const [lookupId,setLookupId]=useState('');
+
+  const load=async()=>{
+    setLoading(true);
+    let list=[];
+    try{
+      const r=await fetch(`${API_BASE}/api/orders`);
+      if(r.ok){const d=await r.json();if(Array.isArray(d.orders))list=d.orders}
+    }catch{}
+    if(!list.length){
+      try{list=JSON.parse(localStorage.getItem('bp_orders')||'[]')}catch{list=[]}
+    }
+    setOrders(Array.isArray(list)?list:[]);
+    setLoading(false);
+    refreshNotifications();
+  };
+
+  useEffect(()=>{load()},[user]);
+
+  const q=lookupId.trim().toLowerCase();
+  const myOrders=orders.filter(o=>{
+    if(q)return o.id?.toLowerCase().includes(q);
+    if(user?.email)return o.email?.toLowerCase()===user.email.toLowerCase();
+    return false;
+  });
+  const processingList=myOrders.filter(o=>o.status==='Processing');
+
+  return <>
+    <section className="bg-royal text-center py-14 px-4">
+      <h1 className="font-serif text-5xl font-bold text-gold">Track Your Order</h1>
+      <p className="text-white/80 mt-2 text-sm">Follow your Barveen Palace order from confirmation to delivery.</p>
+    </section>
+    <div className="wrap py-12 max-w-4xl space-y-8">
+      {processingList.length>0&&(
+        <div role="status" className="bg-blue-50 border border-blue-300 text-blue-950 p-4 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <p className="font-semibold text-sm">Order Update: Processing</p>
+            <p className="text-sm text-blue-900">Your order {processingList.map(o=>o.id).join(', ')} {processingList.length===1?'is':'are'} currently being prepared by our team.</p>
+          </div>
+          <span className="text-xs font-semibold uppercase tracking-wider bg-blue-200 px-3 py-1">Processing</span>
+        </div>
+      )}
+
+      <div className="bg-white border border-gold/30 p-6 flex flex-wrap gap-3 items-center">
+        <input value={lookupId} onChange={e=>setLookupId(e.target.value)} placeholder="Search by Order ID (e.g. BP-XXXXXX)…" className="flex-1 min-w-[220px] border border-charcoal/30 px-3 py-2.5 text-sm bg-white focus:outline-none focus:border-gold"/>
+        <button onClick={load} className="border border-royal px-4 py-2.5 text-sm hover:bg-royal hover:text-gold transition">{loading?'Refreshing…':'Refresh Status'}</button>
+      </div>
+
+      {!user&&!q?(
+        <div className="bg-white border border-gold/30 p-10 text-center space-y-3">
+          <p className="font-serif text-2xl text-royal">Sign in to view your orders</p>
+          <p className="text-sm text-charcoal/70">Or enter your Order ID above to track a specific order.</p>
+          <Link to="/login" className="btn-gold">Sign In</Link>
+        </div>
+      ):myOrders.length===0?(
+        <div className="bg-white border border-gold/30 p-10 text-center space-y-3">
+          <p className="font-serif text-2xl text-royal">No matching orders found</p>
+          <p className="text-sm text-charcoal/70">Once you place an order, its live status will appear here.</p>
+          <Link to="/products" className="btn-gold">Explore Collections</Link>
+        </div>
+      ):(
+        <div className="space-y-6">
+          {myOrders.map(o=>{
+            const stepIdx=TRACK_STEPS.indexOf(o.status||'Pending');
+            return (
+              <div key={o.id} className="bg-white border border-gold/40 p-6 space-y-5">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-gold/20 pb-4">
+                  <div>
+                    <p className="font-serif text-2xl font-bold text-royal">{o.id}</p>
+                    <p className="text-xs text-charcoal/60">{o.createdAt?new Date(o.createdAt).toLocaleString():''}</p>
+                  </div>
+                  <div className="text-right">
+                    <span className={`inline-block text-xs font-semibold px-3 py-1 border ${STATUS_STYLE[o.status]||STATUS_STYLE.Pending}`}>{o.status||'Pending'}</span>
+                    <p className="font-semibold text-royal mt-1">{money(o.total)}</p>
+                  </div>
+                </div>
+                {o.status==='Cancelled'?(
+                  <p className="text-sm text-red-700 bg-red-50 border border-red-200 px-4 py-2">This order was cancelled.</p>
+                ):(
+                  <div className="grid grid-cols-4 gap-2">
+                    {TRACK_STEPS.map((st,idx)=>{
+                      const done=stepIdx>=idx;
+                      return (
+                        <div key={st} className="text-center">
+                          <div className={`h-2 rounded-full mb-2 ${done?'bg-gold':'bg-charcoal/15'}`}/>
+                          <p className={`text-xs font-medium ${done?'text-royal':'text-charcoal/45'}`}>{st}</p>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+                <div className="text-sm text-charcoal/80 flex flex-wrap justify-between gap-2 pt-1">
+                  <div>{o.items?.map(i=><span key={i.id} className="mr-4">{i.name} × {i.qty}</span>)}</div>
+                  <p className="text-xs text-charcoal/60">{o.shipping?.address}, {o.shipping?.city}</p>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
     </div>
   </>;
 }

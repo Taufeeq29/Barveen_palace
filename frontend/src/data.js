@@ -1,3 +1,4 @@
+export const API_BASE=(import.meta.env?.VITE_API_URL||'').replace(/\/$/,'');
 export const CATS=[
 {id:'boys',name:'Boys Clothing',short:'Boys'},{id:'girls',name:'Girls Clothing',short:'Girls'},
 {id:'men',name:"Men's Clothing",short:'Men'},{id:'women',name:"Women's Clothing",short:'Women'},

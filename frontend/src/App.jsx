@@ -1,5 +1,5 @@
 import {Component,useEffect} from 'react';import {Routes,Route,useLocation} from 'react-router-dom';
-import {Navbar,Footer,CartDrawer} from './components.jsx';import {Home,About,Products,Contact,Login,Checkout} from './pages.jsx';
+import {Navbar,Footer,CartDrawer,OrderNotificationBar} from './components.jsx';import {Home,About,Products,Contact,Login,Checkout,Admin,TrackOrders} from './pages.jsx';
 import {preloadImages} from './data.js';
 
 class RouteErrorBoundary extends Component{
@@ -24,6 +24,7 @@ export default function App(){
   return (
     <div className="min-h-screen flex flex-col">
       <Navbar/>
+      <OrderNotificationBar/>
       <main className="flex-1">
         <RouteErrorBoundary resetKey={pathname}>
           <div key={pathname} className="animate-page-in">
@@ -34,6 +35,8 @@ export default function App(){
               <Route path="/contact" element={<Contact/>}/>
               <Route path="/login" element={<Login/>}/>
               <Route path="/checkout" element={<Checkout/>}/>
+              <Route path="/track" element={<TrackOrders/>}/>
+              <Route path="/admin" element={<Admin/>}/>
               <Route path="*" element={<Home/>}/>
             </Routes>
           </div>
