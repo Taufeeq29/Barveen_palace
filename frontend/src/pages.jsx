@@ -296,9 +296,12 @@ const STATUS_STYLE={
   Delivered:'bg-emerald-100 text-emerald-900 border-emerald-300',
   Cancelled:'bg-red-100 text-red-900 border-red-300'
 };
+const ADMIN_EMAIL=(import.meta.env?.VITE_ADMIN_EMAIL||'parveentaufeeq9@gmail.com').trim().toLowerCase();
+const ADMIN_PASSWORD=import.meta.env?.VITE_ADMIN_PASSWORD||'12345678';
 export function Admin(){
   const {money}=useStore();
   const [authed,setAuthed]=useState(()=>{try{return sessionStorage.getItem('bp_admin_ok')==='1'}catch{return false}});
+  const [adminEmail,setAdminEmail]=useState('');
   const [pass,setPass]=useState('');
   const [passErr,setPassErr]=useState('');
   const [orders,setOrders]=useState([]);
@@ -331,10 +334,10 @@ export function Admin(){
 
   const signIn=e=>{
     e.preventDefault();
-    if(pass==='admin123'){
+    if(adminEmail.trim().toLowerCase()===ADMIN_EMAIL&&pass===ADMIN_PASSWORD){
       try{sessionStorage.setItem('bp_admin_ok','1')}catch{}
       setAuthed(true);setPassErr('');
-    }else setPassErr('Invalid admin passcode.');
+    }else setPassErr('Invalid admin email or password.');
   };
 
   const updateStatus=async(id,status)=>{
@@ -370,12 +373,15 @@ export function Admin(){
         <form onSubmit={signIn} className="bg-white border border-gold/40 p-8 space-y-4">
           <h2 className="font-serif text-2xl font-bold text-royal">Admin Sign In</h2>
           <div>
-            <label className="block text-sm font-medium mb-1" htmlFor="admin-pass">Passcode</label>
-            <input id="admin-pass" type="password" value={pass} onChange={e=>setPass(e.target.value)} placeholder="Enter admin passcode" className="w-full border border-charcoal/30 p-3 bg-white focus:outline-none focus:border-gold"/>
+            <label className="block text-sm font-medium mb-1" htmlFor="admin-email">Admin Email</label>
+            <input id="admin-email" type="email" value={adminEmail} onChange={e=>setAdminEmail(e.target.value)} placeholder="Enter admin email" className="w-full border border-charcoal/30 p-3 bg-white focus:outline-none focus:border-gold"/>
+          </div>
+          <div>
+            <label className="block text-sm font-medium mb-1" htmlFor="admin-pass">Password</label>
+            <input id="admin-pass" type="password" value={pass} onChange={e=>setPass(e.target.value)} placeholder="Enter admin password" className="w-full border border-charcoal/30 p-3 bg-white focus:outline-none focus:border-gold"/>
             {passErr&&<p className="text-red-700 text-sm mt-1">{passErr}</p>}
           </div>
           <button type="submit" className="btn-gold w-full text-center">Open Dashboard</button>
-          <p className="text-xs text-charcoal/60 text-center">Demo passcode: <code>admin123</code></p>
         </form>
       </div>
     </>;
