@@ -1,5 +1,5 @@
 import {useEffect,useState} from 'react';import {Link,Navigate,useLocation,useNavigate,useSearchParams} from 'react-router-dom';
-import {CATS,PRODUCTS,HERO,ABOUT_IMG,IMG,TESTIMONIALS,unsplashUrl,imgUrl,ordersApi,hasSupabase} from './data.js';import {useStore} from './store.jsx';
+import {CATS,PRODUCTS,HERO,ABOUT_IMG,IMG,TESTIMONIALS,unsplashUrl,imgUrl,ordersApi} from './data.js';import {useStore} from './store.jsx';
 import {Img,ProductCard,DetailModal} from './components.jsx';
 const Grid=({list,onView,eagerCount=0})=><div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">{list.map((p,i)=><ProductCard key={p.id} p={p} onView={onView} eager={i<eagerCount}/>)}</div>;
 const Title=({k,t})=><div className="text-center mb-10"><p className="text-gold uppercase tracking-[.3em] text-xs">{k}</p><h2 className="h2 mt-2">{t}</h2></div>;
@@ -56,8 +56,9 @@ export function Login(){
   const [mode,setMode]=useState('signin');
   const [form,setForm]=useState({name:'',email:'',password:''});
   const [err,setErr]=useState({});
+  const [submitting,setSubmitting]=useState(false);
   const switchMode=next=>{setMode(next);setErr({})};
-  const submit=e=>{
+  const submit=async e=>{
     e.preventDefault();
     const n={};
     if(mode==='register'&&!form.name.trim())n.name='Please enter your full name.';
@@ -65,9 +66,11 @@ export function Login(){
     if(form.password.length<6)n.password='Password must be at least 6 characters.';
     setErr(n);
     if(Object.keys(n).length)return;
+    setSubmitting(true);
     const res=mode==='register'
-      ?register({name:form.name,email:form.email,password:form.password})
-      :login({email:form.email,password:form.password});
+      ?await register({name:form.name,email:form.email,password:form.password})
+      :await login({email:form.email,password:form.password});
+    setSubmitting(false);
     if(!res.ok){
       setErr({auth:res.error});
       return;
@@ -144,6 +147,8 @@ export function Checkout(){
     payment:'cod'
   });
   const [err,setErr]=useState({});
+  const [apiErr,setApiErr]=useState('');
+  const [submitting,setSubmitting]=useState(false);
   if(!user&&!order)return <Navigate to="/login" state={{pendingOrder:true,from:'/checkout'}} replace/>;
   if(order){
     return <>
@@ -199,22 +204,20 @@ export function Checkout(){
     if(form.address.trim().length<5)n.address='Please enter your street address.';
     if(!form.city.trim())n.city='Please enter your city.';
     if(form.pincode.trim().length<4)n.pincode='Please enter a valid postal code.';
-    setErr(n);
+    setErr(n);setApiErr('');
     if(Object.keys(n).length)return;
+    setSubmitting(true);
     const id='BP-'+Math.random().toString(36).slice(2,8).toUpperCase();
     const payload={id,email:user.email,items:[...items],total:subtotal,shipping:{...form},status:'Pending',createdAt:new Date().toISOString()};
     try{
       const saved=await ordersApi.create(payload);
       setOrder(saved||payload);
       clearCart();
-      return;
-    }catch{}
-    try{
-      const prev=JSON.parse(localStorage.getItem('bp_orders')||'[]');
-      localStorage.setItem('bp_orders',JSON.stringify([payload,...prev]));
-    }catch{}
-    setOrder(payload);
-    clearCart();
+    }catch(ex){
+      setApiErr(ex.message||'Unable to reach order server. Please try again.');
+    }finally{
+      setSubmitting(false);
+    }
   };
   return <>
     <section className="bg-royal text-center py-14 px-4">
@@ -260,7 +263,8 @@ export function Checkout(){
             <label className="flex items-center gap-2 cursor-pointer"><input type="radio" name="payment" checked={form.payment==='card'} onChange={()=>setForm({...form,payment:'card'})}/> Card / UPI (Demo)</label>
           </div>
         </div>
-        <button type="submit" className="btn-gold w-full text-center">Confirm Order ({money(subtotal)})</button>
+        {apiErr&&<p role="alert" className="text-red-700 bg-red-50 border border-red-200 px-3 py-2 text-sm">{apiErr}</p>}
+        <button type="submit" disabled={submitting} className="btn-gold w-full text-center disabled:opacity-60">{submitting?'Placing Order…':`Confirm Order (${money(subtotal)})`}</button>
       </form>
       <aside className="bg-white border border-gold/30 p-6 h-fit space-y-4">
         <h2 className="font-serif text-2xl font-bold text-royal border-b border-gold/30 pb-3">Order Summary</h2>
@@ -307,7 +311,7 @@ export function Admin(){
     r.onload=()=>setProdForm(f=>({...f,[key]:String(r.result||'')}));
     r.readAsDataURL(file);
   };
-  const submitProduct=e=>{
+  const submitProduct=async e=>{
     e.preventDefault();
     setProdOk('');
     if(!prodForm.name.trim()||!prodForm.desc.trim()||Number(prodForm.price)<=0||!prodForm.img1.trim()){
@@ -315,9 +319,13 @@ export function Admin(){
       return;
     }
     setProdErr('');
-    addProduct({cat:prodForm.cat,name:prodForm.name,desc:prodForm.desc,price:prodForm.price,images:[prodForm.img1,prodForm.img2,prodForm.img3]});
-    setProdForm({cat:prodForm.cat,name:'',desc:'',price:'',img1:'',img2:'',img3:''});
-    setProdOk('Product added! It is now live on the Products page.');
+    try{
+      await addProduct({cat:prodForm.cat,name:prodForm.name,desc:prodForm.desc,price:prodForm.price,images:[prodForm.img1,prodForm.img2,prodForm.img3]});
+      setProdForm({cat:prodForm.cat,name:'',desc:'',price:'',img1:'',img2:'',img3:''});
+      setProdOk('Product saved to MongoDB! It is now live on the Products page.');
+    }catch(ex){
+      setProdErr(ex.message||'Unable to save product.');
+    }
   };
   const [authed,setAuthed]=useState(()=>{try{return sessionStorage.getItem('bp_admin_ok')==='1'}catch{return false}});
   const [adminEmail,setAdminEmail]=useState('');
@@ -326,24 +334,22 @@ export function Admin(){
   const [orders,setOrders]=useState([]);
   const [loading,setLoading]=useState(false);
   const [apiMode,setApiMode]=useState('api');
+  const [apiErr,setApiErr]=useState('');
   const [filter,setFilter]=useState('All');
   const [search,setSearch]=useState('');
 
   const loadOrders=async()=>{
-    setLoading(true);
+    setLoading(true);setApiErr('');
     try{
       const list=await ordersApi.list();
       setOrders(list);
-      setApiMode(hasSupabase?'supabase':'api');
+      setApiMode('api');
+    }catch(ex){
+      setApiMode('offline');
+      setApiErr(ex.message||'Unable to connect to backend API.');
+    }finally{
       setLoading(false);
-      return;
-    }catch{}
-    try{
-      const local=JSON.parse(localStorage.getItem('bp_orders')||'[]');
-      setOrders(Array.isArray(local)?local:[]);
-    }catch{setOrders([])}
-    setApiMode('local');
-    setLoading(false);
+    }
   };
 
   useEffect(()=>{if(authed)loadOrders()},[authed]);
@@ -357,29 +363,25 @@ export function Admin(){
   };
 
   const updateStatus=async(id,status)=>{
-    setOrders(prev=>prev.map(o=>o.id===id?{...o,status}:o));
-    if(apiMode!=='local'){
-      try{
-        await ordersApi.updateStatus(id,status);
-        return;
-      }catch{}
-    }
+    const prev=orders;
+    setOrders(list=>list.map(o=>o.id===id?{...o,status}:o));
     try{
-      const next=orders.map(o=>o.id===id?{...o,status}:o);
-      localStorage.setItem('bp_orders',JSON.stringify(next));
-    }catch{}
+      await ordersApi.updateStatus(id,status);
+    }catch(ex){
+      setOrders(prev);
+      setApiErr(ex.message||'Failed to update order status.');
+    }
   };
 
   const deleteOrder=async id=>{
-    const next=orders.filter(o=>o.id!==id);
-    setOrders(next);
-    if(apiMode!=='local'){
-      try{
-        await ordersApi.remove(id);
-        return;
-      }catch{}
+    const prev=orders;
+    setOrders(list=>list.filter(o=>o.id!==id));
+    try{
+      await ordersApi.remove(id);
+    }catch(ex){
+      setOrders(prev);
+      setApiErr(ex.message||'Failed to delete order.');
     }
-    try{localStorage.setItem('bp_orders',JSON.stringify(next))}catch{}
   };
 
   if(!authed){
@@ -418,8 +420,8 @@ export function Admin(){
           <button onClick={()=>setTab('orders')} className={`px-4 py-2 text-sm font-semibold border ${tab==='orders'?'bg-royal text-gold border-royal':'border-charcoal/30 hover:border-gold'}`}>Orders ({orders.length})</button>
           <button onClick={()=>setTab('products')} className={`px-4 py-2 text-sm font-semibold border ${tab==='products'?'bg-royal text-gold border-royal':'border-charcoal/30 hover:border-gold'}`}>Add Products ({customProducts.length})</button>
         </div>
-        <span className={`text-xs font-semibold px-3 py-1 border rounded-sm ${apiMode!=='local'?'bg-emerald-50 text-emerald-800 border-emerald-300':'bg-amber-50 text-amber-800 border-amber-300'}`}>
-          {apiMode==='supabase'?'Supabase Connected (Direct)':apiMode==='api'?'Backend API Connected (/api/orders)':'Local Browser Fallback (Backend Offline)'}
+        <span className={`text-xs font-semibold px-3 py-1 border rounded-sm ${apiMode==='api'?'bg-emerald-50 text-emerald-800 border-emerald-300':'bg-red-50 text-red-800 border-red-300'}`}>
+          {apiMode==='api'?'MongoDB Backend Connected (/api/orders)':'Backend Unavailable'}
         </span>
         <div className="flex gap-2">
           <button onClick={loadOrders} className="border border-royal px-4 py-2 text-sm hover:bg-royal hover:text-gold transition">{loading?'Refreshing…':'Refresh'}</button>
@@ -558,16 +560,15 @@ export function TrackOrders(){
 
   const load=async()=>{
     setLoading(true);
-    let list=[];
     try{
-      list=await ordersApi.list();
-    }catch{}
-    if(!list.length){
-      try{list=JSON.parse(localStorage.getItem('bp_orders')||'[]')}catch{list=[]}
+      const list=await ordersApi.list();
+      setOrders(Array.isArray(list)?list:[]);
+    }catch{
+      setOrders([]);
+    }finally{
+      setLoading(false);
+      refreshNotifications();
     }
-    setOrders(Array.isArray(list)?list:[]);
-    setLoading(false);
-    refreshNotifications();
   };
 
   useEffect(()=>{load()},[user]);

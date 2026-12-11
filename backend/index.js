@@ -1,16 +1,15 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { MongoClient } from 'mongodb';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
-const DATA_FILE = path.join(__dirname, 'orders.json');
 const ENV_FILE = path.join(__dirname, '.env');
 const DIST_DIR = path.join(ROOT, 'dist');
 
-// Load backend/.env for local runs without overwriting platform env vars
 if (fs.existsSync(ENV_FILE)) {
   for (const line of fs.readFileSync(ENV_FILE, 'utf8').split(/\r?\n/)) {
     const trimmed = line.trim();
@@ -25,73 +24,44 @@ if (fs.existsSync(ENV_FILE)) {
 
 const PORT = Number(process.env.PORT || 5000);
 const MONGODB_URI = process.env.MONGODB_URI || '';
-const SUPABASE_URL = (process.env.SUPABASE_URL || '').replace(/\/$/, '');
-const SUPABASE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_PUBLISHABLE_KEY || '';
-const useMongo = Boolean(MONGODB_URI);
-const useSupabase = !useMongo && Boolean(SUPABASE_URL && SUPABASE_KEY);
-
-let mongoOrdersCol = null;
-async function getOrdersCollection() {
-  if (mongoOrdersCol) return mongoOrdersCol;
-  const client = new MongoClient(MONGODB_URI);
-  await client.connect();
-  mongoOrdersCol = client.db('barveen_palace').collection('orders');
-  return mongoOrdersCol;
-}
-
+const FRONTEND_URL = (process.env.FRONTEND_URL || '').replace(/\/$/, '');
 const VALID_STATUSES = ['Pending', 'Processing', 'Shipped', 'Delivered', 'Cancelled'];
 
-const toClientOrder = row => ({
-  id: row.id,
-  email: row.email,
-  items: row.items,
-  total: Number(row.total) || 0,
-  shipping: row.shipping,
-  status: row.status,
-  createdAt: row.created_at ?? row.createdAt,
-  updatedAt: row.updated_at ?? row.updatedAt
-});
-
-async function sbFetch(endpoint, options = {}) {
-  const res = await fetch(`${SUPABASE_URL}/rest/v1/${endpoint}`, {
-    ...options,
-    headers: {
-      apikey: SUPABASE_KEY,
-      Authorization: `Bearer ${SUPABASE_KEY}`,
-      'Content-Type': 'application/json',
-      ...(options.headers || {})
-    }
-  });
-  if (!res.ok) {
-    const msg = await res.text();
-    throw new Error(`Supabase error (${res.status}): ${msg}`);
-  }
-  const text = await res.text();
-  return text ? JSON.parse(text) : null;
+let dbInstance = null;
+async function getDb() {
+  if (dbInstance) return dbInstance;
+  if (!MONGODB_URI) throw new Error('MONGODB_URI is not configured');
+  const client = new MongoClient(MONGODB_URI);
+  await client.connect();
+  dbInstance = client.db('barveen_palace');
+  return dbInstance;
 }
 
-function readOrders() {
-  try {
-    if (!fs.existsSync(DATA_FILE)) return [];
-    const raw = fs.readFileSync(DATA_FILE, 'utf8');
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
+function hashPassword(password, salt = crypto.randomBytes(16).toString('hex')) {
+  const hash = crypto.scryptSync(password, salt, 64).toString('hex');
+  return `${salt}:${hash}`;
 }
 
-function writeOrders(orders) {
-  fs.writeFileSync(DATA_FILE, JSON.stringify(orders, null, 2), 'utf8');
+function verifyPassword(password, stored) {
+  const [salt, hash] = String(stored || '').split(':');
+  if (!salt || !hash) return false;
+  const candidate = crypto.scryptSync(password, salt, 64).toString('hex');
+  return crypto.timingSafeEqual(Buffer.from(hash, 'hex'), Buffer.from(candidate, 'hex'));
 }
 
-function sendJson(res, status, data) {
-  res.writeHead(status, {
-    'Content-Type': 'application/json',
-    'Access-Control-Allow-Origin': '*',
+function corsHeaders(req) {
+  const origin = req.headers.origin;
+  const allowed = FRONTEND_URL ? FRONTEND_URL.split(',').map(s => s.trim().replace(/\/$/, '')) : [];
+  const allowOrigin = !allowed.length ? '*' : (origin && allowed.includes(origin) ? origin : allowed[0]);
+  return {
+    'Access-Control-Allow-Origin': allowOrigin,
     'Access-Control-Allow-Methods': 'GET,POST,PATCH,DELETE,OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type'
-  });
+    'Access-Control-Allow-Headers': 'Content-Type,Authorization'
+  };
+}
+
+function sendJson(req, res, status, data) {
+  res.writeHead(status, { 'Content-Type': 'application/json', ...corsHeaders(req) });
   res.end(JSON.stringify(data));
 }
 
@@ -100,7 +70,7 @@ function readBody(req) {
     let body = '';
     req.on('data', chunk => {
       body += chunk;
-      if (body.length > 1e6) reject(new Error('Payload too large'));
+      if (body.length > 5e6) reject(new Error('Payload too large'));
     });
     req.on('end', () => {
       try {
@@ -128,152 +98,195 @@ const server = http.createServer(async (req, res) => {
   const pathname = url.pathname;
 
   if (req.method === 'OPTIONS') {
-    res.writeHead(204, {
-      'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Methods': 'GET,POST,PATCH,DELETE,OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type'
-    });
+    res.writeHead(204, corsHeaders(req));
     return res.end();
   }
 
   if (pathname === '/api/health' && req.method === 'GET') {
-    return sendJson(res, 200, { ok: true, storage: useMongo ? 'mongodb' : useSupabase ? 'supabase' : 'json' });
-  }
-
-  if (pathname === '/api/orders' && req.method === 'GET') {
-    const status = url.searchParams.get('status');
     try {
-      if (useMongo) {
-        const col = await getOrdersCollection();
-        const filter = status && status !== 'All' ? { status } : {};
-        const docs = await col.find(filter, { projection: { _id: 0 } }).sort({ createdAt: -1 }).toArray();
-        return sendJson(res, 200, { orders: docs });
-      }
-      if (useMongo) {
-        const col = await getOrdersCollection();
-        await col.insertOne({ ...order });
-        return sendJson(res, 201, { order });
-      }
-      if (useSupabase) {
-        let query = 'orders?select=*&order=created_at.desc';
-        if (status && status !== 'All') query += `&status=eq.${encodeURIComponent(status)}`;
-        const rows = await sbFetch(query);
-        return sendJson(res, 200, { orders: (rows || []).map(toClientOrder) });
-      }
-      let orders = readOrders();
-      if (status && status !== 'All') orders = orders.filter(o => o.status === status);
-      return sendJson(res, 200, { orders });
-    } catch (err) {
-      return sendJson(res, 500, { error: err.message });
+      await getDb();
+      return sendJson(req, res, 200, { ok: true, storage: 'mongodb' });
+    } catch {
+      return sendJson(req, res, 503, { ok: false, storage: 'unavailable' });
     }
   }
 
+  // Auth: Register
+  if (pathname === '/api/auth/register' && req.method === 'POST') {
+    try {
+      const data = await readBody(req);
+      const name = String(data.name || '').trim();
+      const email = String(data.email || '').trim().toLowerCase();
+      const password = String(data.password || '');
+      if (!name || !/^\S+@\S+\.\S+$/.test(email) || password.length < 6) {
+        return sendJson(req, res, 400, { error: 'Valid name, email, and 6+ character password are required.' });
+      }
+      const db = await getDb();
+      const clients = db.collection('clients');
+      const existing = await clients.findOne({ email });
+      if (existing) {
+        return sendJson(req, res, 409, { error: 'An account with this email already exists. Please sign in.' });
+      }
+      const user = { name, email, passwordHash: hashPassword(password), createdAt: new Date().toISOString() };
+      await clients.insertOne(user);
+      return sendJson(req, res, 201, { user: { name, email } });
+    } catch {
+      return sendJson(req, res, 500, { error: 'Unable to register account right now.' });
+    }
+  }
+
+  // Auth: Login
+  if (pathname === '/api/auth/login' && req.method === 'POST') {
+    try {
+      const data = await readBody(req);
+      const email = String(data.email || '').trim().toLowerCase();
+      const password = String(data.password || '');
+      if (!email || !password) {
+        return sendJson(req, res, 400, { error: 'Email and password are required.' });
+      }
+      const db = await getDb();
+      const client = await db.collection('clients').findOne({ email });
+      if (!client) {
+        return sendJson(req, res, 401, { error: 'No account found for this email. Please create an account first.' });
+      }
+      if (!verifyPassword(password, client.passwordHash)) {
+        return sendJson(req, res, 401, { error: 'Incorrect password. Please try again.' });
+      }
+      return sendJson(req, res, 200, { user: { name: client.name, email: client.email } });
+    } catch {
+      return sendJson(req, res, 500, { error: 'Unable to sign in right now.' });
+    }
+  }
+
+  // Products: List
+  if (pathname === '/api/products' && req.method === 'GET') {
+    try {
+      const db = await getDb();
+      const products = await db.collection('products').find({}, { projection: { _id: 0 } }).sort({ createdAt: -1 }).toArray();
+      return sendJson(req, res, 200, { products });
+    } catch {
+      return sendJson(req, res, 500, { error: 'Unable to load products.' });
+    }
+  }
+
+  // Products: Create
+  if (pathname === '/api/products' && req.method === 'POST') {
+    try {
+      const data = await readBody(req);
+      const name = String(data.name || '').trim();
+      const desc = String(data.desc || '').trim();
+      const price = Number(data.price);
+      const images = Array.isArray(data.images) ? data.images.map(s => String(s || '').trim()).filter(Boolean).slice(0, 3) : [];
+      if (!name || !desc || !Number.isFinite(price) || price <= 0 || !images.length) {
+        return sendJson(req, res, 400, { error: 'Name, description, valid price, and at least one image are required.' });
+      }
+      const product = {
+        id: data.id || `custom-${Date.now()}`,
+        cat: String(data.cat || 'boys'),
+        category: String(data.category || 'Boys Clothing'),
+        name,
+        desc,
+        price,
+        isNew: true,
+        popular: false,
+        images,
+        img: images[0],
+        createdAt: new Date().toISOString()
+      };
+      const db = await getDb();
+      await db.collection('products').insertOne({ ...product });
+      return sendJson(req, res, 201, { product });
+    } catch {
+      return sendJson(req, res, 500, { error: 'Unable to save product.' });
+    }
+  }
+
+  // Products: Delete
+  if (pathname.startsWith('/api/products/') && req.method === 'DELETE') {
+    const id = decodeURIComponent(pathname.slice('/api/products/'.length));
+    try {
+      const db = await getDb();
+      const r = await db.collection('products').deleteOne({ id });
+      if (!r.deletedCount) return sendJson(req, res, 404, { error: 'Product not found.' });
+      return sendJson(req, res, 200, { ok: true });
+    } catch {
+      return sendJson(req, res, 500, { error: 'Unable to delete product.' });
+    }
+  }
+
+  // Orders: List
+  if (pathname === '/api/orders' && req.method === 'GET') {
+    const status = url.searchParams.get('status');
+    try {
+      const db = await getDb();
+      const filter = status && status !== 'All' ? { status } : {};
+      const orders = await db.collection('orders').find(filter, { projection: { _id: 0 } }).sort({ createdAt: -1 }).toArray();
+      return sendJson(req, res, 200, { orders });
+    } catch {
+      return sendJson(req, res, 500, { error: 'Unable to load orders.' });
+    }
+  }
+
+  // Orders: Create
   if (pathname === '/api/orders' && req.method === 'POST') {
     try {
       const data = await readBody(req);
       if (!data.email || !Array.isArray(data.items) || !data.items.length || !data.shipping) {
-        return sendJson(res, 400, { error: 'Missing required order fields' });
+        return sendJson(req, res, 400, { error: 'Missing required order fields.' });
       }
       const order = {
         id: data.id || `BP-${Math.random().toString(36).slice(2, 8).toUpperCase()}`,
-        email: String(data.email),
-        items: data.items.map(i => ({ id: i.id, name: i.name, price: i.price, qty: i.qty })),
+        email: String(data.email).trim().toLowerCase(),
+        items: data.items.map(i => ({ id: i.id, name: i.name, price: Number(i.price) || 0, qty: Number(i.qty) || 1 })),
         total: Number(data.total) || 0,
         shipping: data.shipping,
         status: 'Pending',
         createdAt: new Date().toISOString()
       };
-      if (useMongo) {
-        const col = await getOrdersCollection();
-        await col.insertOne({ ...order });
-        return sendJson(res, 201, { order });
-      }
-      if (useSupabase) {
-        const rows = await sbFetch('orders', {
-          method: 'POST',
-          headers: { Prefer: 'return=representation' },
-          body: JSON.stringify({
-            id: order.id,
-            email: order.email,
-            items: order.items,
-            total: order.total,
-            shipping: order.shipping,
-            status: order.status,
-            created_at: order.createdAt
-          })
-        });
-        return sendJson(res, 201, { order: toClientOrder(rows[0]) });
-      }
-      const orders = readOrders();
-      orders.unshift(order);
-      writeOrders(orders);
-      return sendJson(res, 201, { order });
-    } catch (err) {
-      return sendJson(res, 400, { error: err.message });
+      const db = await getDb();
+      await db.collection('orders').insertOne({ ...order });
+      return sendJson(req, res, 201, { order });
+    } catch {
+      return sendJson(req, res, 500, { error: 'Unable to place order.' });
     }
   }
 
+  // Orders: Update status
   if (pathname.startsWith('/api/orders/') && req.method === 'PATCH') {
     const id = decodeURIComponent(pathname.slice('/api/orders/'.length));
     try {
       const data = await readBody(req);
       if (!VALID_STATUSES.includes(data.status)) {
-        return sendJson(res, 400, { error: 'Invalid status' });
+        return sendJson(req, res, 400, { error: 'Invalid status.' });
       }
+      const db = await getDb();
       const updatedAt = new Date().toISOString();
-      if (useMongo) {
-        const col = await getOrdersCollection();
-        const result = await col.findOneAndUpdate(
-          { id },
-          { $set: { status: data.status, updatedAt } },
-          { returnDocument: 'after', projection: { _id: 0 } }
-        );
-        if (!result) return sendJson(res, 404, { error: 'Order not found' });
-        return sendJson(res, 200, { order: result });
-      }
-      if (useSupabase) {
-        const rows = await sbFetch(`orders?id=eq.${encodeURIComponent(id)}`, {
-          method: 'PATCH',
-          headers: { Prefer: 'return=representation' },
-          body: JSON.stringify({ status: data.status, updated_at: updatedAt })
-        });
-        if (!rows?.length) return sendJson(res, 404, { error: 'Order not found' });
-        return sendJson(res, 200, { order: toClientOrder(rows[0]) });
-      }
-      const orders = readOrders();
-      const idx = orders.findIndex(o => o.id === id);
-      if (idx === -1) return sendJson(res, 404, { error: 'Order not found' });
-      orders[idx] = { ...orders[idx], status: data.status, updatedAt };
-      writeOrders(orders);
-      return sendJson(res, 200, { order: orders[idx] });
-    } catch (err) {
-      return sendJson(res, 400, { error: err.message });
+      const result = await db.collection('orders').findOneAndUpdate(
+        { id },
+        { $set: { status: data.status, updatedAt } },
+        { returnDocument: 'after', projection: { _id: 0 } }
+      );
+      if (!result) return sendJson(req, res, 404, { error: 'Order not found.' });
+      return sendJson(req, res, 200, { order: result });
+    } catch {
+      return sendJson(req, res, 500, { error: 'Unable to update order.' });
     }
   }
 
+  // Orders: Delete
   if (pathname.startsWith('/api/orders/') && req.method === 'DELETE') {
     const id = decodeURIComponent(pathname.slice('/api/orders/'.length));
     try {
-      if (useMongo) {
-        const col = await getOrdersCollection();
-        const r = await col.deleteOne({ id });
-        if (!r.deletedCount) return sendJson(res, 404, { error: 'Order not found' });
-        return sendJson(res, 200, { ok: true });
-      }
-      if (useSupabase) {
-        await sbFetch(`orders?id=eq.${encodeURIComponent(id)}`, { method: 'DELETE' });
-        return sendJson(res, 200, { ok: true });
-      }
-      const orders = readOrders();
-      const next = orders.filter(o => o.id !== id);
-      if (next.length === orders.length) return sendJson(res, 404, { error: 'Order not found' });
-      writeOrders(next);
-      return sendJson(res, 200, { ok: true });
-    } catch (err) {
-      return sendJson(res, 500, { error: err.message });
+      const db = await getDb();
+      const r = await db.collection('orders').deleteOne({ id });
+      if (!r.deletedCount) return sendJson(req, res, 404, { error: 'Order not found.' });
+      return sendJson(req, res, 200, { ok: true });
+    } catch {
+      return sendJson(req, res, 500, { error: 'Unable to delete order.' });
     }
   }
 
+  // Static + SPA fallback
   if (fs.existsSync(DIST_DIR)) {
     const rel = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
     const filePath = path.join(DIST_DIR, rel);
@@ -289,9 +302,9 @@ const server = http.createServer(async (req, res) => {
     }
   }
 
-  sendJson(res, 404, { error: 'Not found' });
+  sendJson(req, res, 404, { error: 'Not found' });
 });
 
 server.listen(PORT, () => {
-  console.log(`Barveen Palace backend listening on http://localhost:${PORT} (storage: ${useMongo ? 'mongodb' : useSupabase ? 'supabase' : 'json'})`);
+  console.log(`Barveen Palace backend listening on http://localhost:${PORT} (MongoDB: ${Boolean(MONGODB_URI)})`);
 });

@@ -1,40 +1,31 @@
-export const API_BASE=(import.meta.env?.VITE_API_URL||'').replace(/\/$/,'');
-const SB_URL=(import.meta.env?.VITE_SUPABASE_URL||'').replace(/\/$/,'');
-const SB_KEY=import.meta.env?.VITE_SUPABASE_KEY||'';
-export const hasSupabase=Boolean(SB_URL&&SB_KEY);
+export const API_BASE=(import.meta.env?.VITE_API_BASE_URL||import.meta.env?.VITE_API_URL||'').replace(/\/$/,'');
 
-const toOrder=r=>({id:r.id,email:r.email,items:r.items,total:Number(r.total)||0,shipping:r.shipping,status:r.status,createdAt:r.created_at??r.createdAt,updatedAt:r.updated_at??r.updatedAt});
-async function sbReq(ep,opts={}){
-  const r=await fetch(`${SB_URL}/rest/v1/${ep}`,{...opts,headers:{apikey:SB_KEY,Authorization:`Bearer ${SB_KEY}`,'Content-Type':'application/json',...(opts.headers||{})}});
-  if(!r.ok)throw new Error(`Supabase ${r.status}`);
-  const t=await r.text();return t?JSON.parse(t):null;
+async function apiFetch(path,opts={}){
+  const r=await fetch(`${API_BASE}${path}`,{
+    ...opts,
+    headers:{'Content-Type':'application/json',...(opts.headers||{})}
+  });
+  const data=await r.json().catch(()=>({}));
+  if(!r.ok)throw new Error(data.error||`Request failed (${r.status})`);
+  return data;
 }
+
 export const ordersApi={
-  async list(){
-    if(hasSupabase){const rows=await sbReq('orders?select=*&order=created_at.desc');return (rows||[]).map(toOrder)}
-    const r=await fetch(`${API_BASE}/api/orders`);if(!r.ok)throw new Error('API error');
-    const d=await r.json();return Array.isArray(d.orders)?d.orders:[];
-  },
-  async create(order){
-    if(hasSupabase){
-      const rows=await sbReq('orders',{method:'POST',headers:{Prefer:'return=representation'},body:JSON.stringify({id:order.id,email:order.email,items:order.items,total:order.total,shipping:order.shipping,status:order.status||'Pending',created_at:order.createdAt})});
-      return toOrder(rows[0]);
-    }
-    const r=await fetch(`${API_BASE}/api/orders`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(order)});
-    if(!r.ok)throw new Error('API error');
-    const d=await r.json();return d.order||order;
-  },
-  async updateStatus(id,status){
-    if(hasSupabase){
-      await sbReq(`orders?id=eq.${encodeURIComponent(id)}`,{method:'PATCH',body:JSON.stringify({status,updated_at:new Date().toISOString()})});
-      return;
-    }
-    await fetch(`${API_BASE}/api/orders/${encodeURIComponent(id)}`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({status})});
-  },
-  async remove(id){
-    if(hasSupabase){await sbReq(`orders?id=eq.${encodeURIComponent(id)}`,{method:'DELETE'});return}
-    await fetch(`${API_BASE}/api/orders/${encodeURIComponent(id)}`,{method:'DELETE'});
-  }
+  list:async()=>((await apiFetch('/api/orders')).orders||[]),
+  create:async order=>(await apiFetch('/api/orders',{method:'POST',body:JSON.stringify(order)})).order,
+  updateStatus:async(id,status)=>(await apiFetch(`/api/orders/${encodeURIComponent(id)}`,{method:'PATCH',body:JSON.stringify({status})})).order,
+  remove:async id=>apiFetch(`/api/orders/${encodeURIComponent(id)}`,{method:'DELETE'})
+};
+
+export const productsApi={
+  list:async()=>((await apiFetch('/api/products')).products||[]),
+  create:async product=>(await apiFetch('/api/products',{method:'POST',body:JSON.stringify(product)})).product,
+  remove:async id=>apiFetch(`/api/products/${encodeURIComponent(id)}`,{method:'DELETE'})
+};
+
+export const authApi={
+  register:async payload=>(await apiFetch('/api/auth/register',{method:'POST',body:JSON.stringify(payload)})).user,
+  login:async payload=>(await apiFetch('/api/auth/login',{method:'POST',body:JSON.stringify(payload)})).user
 };
 export const CATS=[
 {id:'boys',name:'Boys Clothing',short:'Boys'},{id:'girls',name:'Girls Clothing',short:'Girls'},
