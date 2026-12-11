@@ -6,10 +6,57 @@ import { fileURLToPath } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
 const DATA_FILE = path.join(__dirname, 'orders.json');
+const ENV_FILE = path.join(__dirname, '.env');
 const DIST_DIR = path.join(ROOT, 'dist');
+
+// Load backend/.env for local runs without overwriting platform env vars
+if (fs.existsSync(ENV_FILE)) {
+  for (const line of fs.readFileSync(ENV_FILE, 'utf8').split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    const eq = trimmed.indexOf('=');
+    if (eq === -1) continue;
+    const k = trimmed.slice(0, eq).trim();
+    const v = trimmed.slice(eq + 1).trim();
+    if (k && !(k in process.env)) process.env[k] = v;
+  }
+}
+
 const PORT = Number(process.env.PORT || 5000);
+const SUPABASE_URL = (process.env.SUPABASE_URL || '').replace(/\/$/, '');
+const SUPABASE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_PUBLISHABLE_KEY || '';
+const useSupabase = Boolean(SUPABASE_URL && SUPABASE_KEY);
 
 const VALID_STATUSES = ['Pending', 'Processing', 'Shipped', 'Delivered', 'Cancelled'];
+
+const toClientOrder = row => ({
+  id: row.id,
+  email: row.email,
+  items: row.items,
+  total: Number(row.total) || 0,
+  shipping: row.shipping,
+  status: row.status,
+  createdAt: row.created_at ?? row.createdAt,
+  updatedAt: row.updated_at ?? row.updatedAt
+});
+
+async function sbFetch(endpoint, options = {}) {
+  const res = await fetch(`${SUPABASE_URL}/rest/v1/${endpoint}`, {
+    ...options,
+    headers: {
+      apikey: SUPABASE_KEY,
+      Authorization: `Bearer ${SUPABASE_KEY}`,
+      'Content-Type': 'application/json',
+      ...(options.headers || {})
+    }
+  });
+  if (!res.ok) {
+    const msg = await res.text();
+    throw new Error(`Supabase error (${res.status}): ${msg}`);
+  }
+  const text = await res.text();
+  return text ? JSON.parse(text) : null;
+}
 
 function readOrders() {
   try {
@@ -77,18 +124,25 @@ const server = http.createServer(async (req, res) => {
     return res.end();
   }
 
-  // API routes
   if (pathname === '/api/health' && req.method === 'GET') {
-    return sendJson(res, 200, { ok: true });
+    return sendJson(res, 200, { ok: true, storage: useSupabase ? 'supabase' : 'json' });
   }
 
   if (pathname === '/api/orders' && req.method === 'GET') {
     const status = url.searchParams.get('status');
-    let orders = readOrders();
-    if (status && status !== 'All') {
-      orders = orders.filter(o => o.status === status);
+    try {
+      if (useSupabase) {
+        let query = 'orders?select=*&order=created_at.desc';
+        if (status && status !== 'All') query += `&status=eq.${encodeURIComponent(status)}`;
+        const rows = await sbFetch(query);
+        return sendJson(res, 200, { orders: (rows || []).map(toClientOrder) });
+      }
+      let orders = readOrders();
+      if (status && status !== 'All') orders = orders.filter(o => o.status === status);
+      return sendJson(res, 200, { orders });
+    } catch (err) {
+      return sendJson(res, 500, { error: err.message });
     }
-    return sendJson(res, 200, { orders });
   }
 
   if (pathname === '/api/orders' && req.method === 'POST') {
@@ -106,6 +160,22 @@ const server = http.createServer(async (req, res) => {
         status: 'Pending',
         createdAt: new Date().toISOString()
       };
+      if (useSupabase) {
+        const rows = await sbFetch('orders', {
+          method: 'POST',
+          headers: { Prefer: 'return=representation' },
+          body: JSON.stringify({
+            id: order.id,
+            email: order.email,
+            items: order.items,
+            total: order.total,
+            shipping: order.shipping,
+            status: order.status,
+            created_at: order.createdAt
+          })
+        });
+        return sendJson(res, 201, { order: toClientOrder(rows[0]) });
+      }
       const orders = readOrders();
       orders.unshift(order);
       writeOrders(orders);
@@ -122,10 +192,20 @@ const server = http.createServer(async (req, res) => {
       if (!VALID_STATUSES.includes(data.status)) {
         return sendJson(res, 400, { error: 'Invalid status' });
       }
+      const updatedAt = new Date().toISOString();
+      if (useSupabase) {
+        const rows = await sbFetch(`orders?id=eq.${encodeURIComponent(id)}`, {
+          method: 'PATCH',
+          headers: { Prefer: 'return=representation' },
+          body: JSON.stringify({ status: data.status, updated_at: updatedAt })
+        });
+        if (!rows?.length) return sendJson(res, 404, { error: 'Order not found' });
+        return sendJson(res, 200, { order: toClientOrder(rows[0]) });
+      }
       const orders = readOrders();
       const idx = orders.findIndex(o => o.id === id);
       if (idx === -1) return sendJson(res, 404, { error: 'Order not found' });
-      orders[idx] = { ...orders[idx], status: data.status, updatedAt: new Date().toISOString() };
+      orders[idx] = { ...orders[idx], status: data.status, updatedAt };
       writeOrders(orders);
       return sendJson(res, 200, { order: orders[idx] });
     } catch (err) {
@@ -135,14 +215,21 @@ const server = http.createServer(async (req, res) => {
 
   if (pathname.startsWith('/api/orders/') && req.method === 'DELETE') {
     const id = decodeURIComponent(pathname.slice('/api/orders/'.length));
-    const orders = readOrders();
-    const next = orders.filter(o => o.id !== id);
-    if (next.length === orders.length) return sendJson(res, 404, { error: 'Order not found' });
-    writeOrders(next);
-    return sendJson(res, 200, { ok: true });
+    try {
+      if (useSupabase) {
+        await sbFetch(`orders?id=eq.${encodeURIComponent(id)}`, { method: 'DELETE' });
+        return sendJson(res, 200, { ok: true });
+      }
+      const orders = readOrders();
+      const next = orders.filter(o => o.id !== id);
+      if (next.length === orders.length) return sendJson(res, 404, { error: 'Order not found' });
+      writeOrders(next);
+      return sendJson(res, 200, { ok: true });
+    } catch (err) {
+      return sendJson(res, 500, { error: err.message });
+    }
   }
 
-  // Static + SPA fallback for production dist/
   if (fs.existsSync(DIST_DIR)) {
     const rel = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
     const filePath = path.join(DIST_DIR, rel);
@@ -162,5 +249,5 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(PORT, () => {
-  console.log(`Barveen Palace backend listening on http://localhost:${PORT}`);
+  console.log(`Barveen Palace backend listening on http://localhost:${PORT} (storage: ${useSupabase ? 'supabase' : 'json'})`);
 });
