@@ -59,7 +59,7 @@ women:[['Banarasi Silk Saree','Handwoven-look saree with zari border.',6499,0,1]
 elderly:[['Easy-Wear Cotton Kurta','Soft, loose fit with easy buttons.',1399,0,1],['Comfort Fit Trousers','Elastic waist, gentle on skin.',1199,1,0],['Cosy Wool Cardigan','Warm front-open cardigan.',2199,0,1],['Soft Cotton Nightwear Set','Breathable set for restful nights.',1299,1,0]],
 fabrics:[['Pure Silk Fabric (per m)','Lustrous mulberry silk, rich colours.',1499,0,1],['Premium Cotton Roll (per m)','Soft, durable cotton for everyday wear.',349,0,0],['Linen Blend Fabric (per m)','Airy linen blend for summer tailoring.',699,1,1],['Velvet Fabric (per m)','Deep, plush velvet for festive outfits.',999,1,0]]};
 export const PRODUCTS=CATS.flatMap(c=>raw[c.id].map((r,i)=>({id:`${c.id}-${i+1}`,cat:c.id,category:c.name,name:r[0],desc:r[1],price:r[2],isNew:!!r[3],popular:!!r[4],img:IMG[c.id][i%2]})));
-export const imgUrl=p=>unsplashUrl(p.img);
+export const imgUrl=p=>{const s=p?.images?.[0]||p?.img||'';return /^(https?:|data:|\/)/.test(s)?s:unsplashUrl(s)};
 export const TESTIMONIALS=[{n:'Ananya R.',t:'The saree quality is stunning and delivery packaging felt truly royal.'},{n:'Mohammed S.',t:'Found everything for my sons and my father in one place. Wonderful range.'},{n:'Priya K.',t:'The silk fabric by the metre is exactly what my tailor wanted.'}];
 let preloaded=false;
 export function preloadImages(){
