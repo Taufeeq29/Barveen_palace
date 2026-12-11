@@ -1,5 +1,5 @@
 import {useEffect,useState} from 'react';import {Link,Navigate,useLocation,useNavigate,useSearchParams} from 'react-router-dom';
-import {API_BASE,CATS,PRODUCTS,HERO,ABOUT_IMG,IMG,TESTIMONIALS,unsplashUrl,imgUrl} from './data.js';import {useStore} from './store.jsx';
+import {CATS,PRODUCTS,HERO,ABOUT_IMG,IMG,TESTIMONIALS,unsplashUrl,imgUrl,ordersApi,hasSupabase} from './data.js';import {useStore} from './store.jsx';
 import {Img,ProductCard,DetailModal} from './components.jsx';
 const Grid=({list,onView,eagerCount=0})=><div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">{list.map((p,i)=><ProductCard key={p.id} p={p} onView={onView} eager={i<eagerCount}/>)}</div>;
 const Title=({k,t})=><div className="text-center mb-10"><p className="text-gold uppercase tracking-[.3em] text-xs">{k}</p><h2 className="h2 mt-2">{t}</h2></div>;
@@ -204,13 +204,10 @@ export function Checkout(){
     const id='BP-'+Math.random().toString(36).slice(2,8).toUpperCase();
     const payload={id,email:user.email,items:[...items],total:subtotal,shipping:{...form},status:'Pending',createdAt:new Date().toISOString()};
     try{
-      const r=await fetch(`${API_BASE}/api/orders`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
-      if(r.ok){
-        const data=await r.json();
-        setOrder(data.order||payload);
-        clearCart();
-        return;
-      }
+      const saved=await ordersApi.create(payload);
+      setOrder(saved||payload);
+      clearCart();
+      return;
     }catch{}
     try{
       const prev=JSON.parse(localStorage.getItem('bp_orders')||'[]');
@@ -313,14 +310,11 @@ export function Admin(){
   const loadOrders=async()=>{
     setLoading(true);
     try{
-      const r=await fetch(`${API_BASE}/api/orders`);
-      if(r.ok){
-        const data=await r.json();
-        setOrders(Array.isArray(data.orders)?data.orders:[]);
-        setApiMode('api');
-        setLoading(false);
-        return;
-      }
+      const list=await ordersApi.list();
+      setOrders(list);
+      setApiMode(hasSupabase?'supabase':'api');
+      setLoading(false);
+      return;
     }catch{}
     try{
       const local=JSON.parse(localStorage.getItem('bp_orders')||'[]');
@@ -342,9 +336,9 @@ export function Admin(){
 
   const updateStatus=async(id,status)=>{
     setOrders(prev=>prev.map(o=>o.id===id?{...o,status}:o));
-    if(apiMode==='api'){
+    if(apiMode!=='local'){
       try{
-        await fetch(`${API_BASE}/api/orders/${encodeURIComponent(id)}`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({status})});
+        await ordersApi.updateStatus(id,status);
         return;
       }catch{}
     }
@@ -357,9 +351,9 @@ export function Admin(){
   const deleteOrder=async id=>{
     const next=orders.filter(o=>o.id!==id);
     setOrders(next);
-    if(apiMode==='api'){
+    if(apiMode!=='local'){
       try{
-        await fetch(`${API_BASE}/api/orders/${encodeURIComponent(id)}`,{method:'DELETE'});
+        await ordersApi.remove(id);
         return;
       }catch{}
     }
@@ -398,8 +392,8 @@ export function Admin(){
     </section>
     <div className="wrap py-10 space-y-8">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <span className={`text-xs font-semibold px-3 py-1 border rounded-sm ${apiMode==='api'?'bg-emerald-50 text-emerald-800 border-emerald-300':'bg-amber-50 text-amber-800 border-amber-300'}`}>
-          {apiMode==='api'?'Backend API Connected (/api/orders)':'Local Browser Fallback (Backend Offline)'}
+        <span className={`text-xs font-semibold px-3 py-1 border rounded-sm ${apiMode!=='local'?'bg-emerald-50 text-emerald-800 border-emerald-300':'bg-amber-50 text-amber-800 border-amber-300'}`}>
+          {apiMode==='supabase'?'Supabase Connected (Direct)':apiMode==='api'?'Backend API Connected (/api/orders)':'Local Browser Fallback (Backend Offline)'}
         </span>
         <div className="flex gap-2">
           <button onClick={loadOrders} className="border border-royal px-4 py-2 text-sm hover:bg-royal hover:text-gold transition">{loading?'Refreshing…':'Refresh'}</button>
@@ -480,8 +474,7 @@ export function TrackOrders(){
     setLoading(true);
     let list=[];
     try{
-      const r=await fetch(`${API_BASE}/api/orders`);
-      if(r.ok){const d=await r.json();if(Array.isArray(d.orders))list=d.orders}
+      list=await ordersApi.list();
     }catch{}
     if(!list.length){
       try{list=JSON.parse(localStorage.getItem('bp_orders')||'[]')}catch{list=[]}

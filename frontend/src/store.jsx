@@ -1,5 +1,5 @@
 import {createContext,useCallback,useContext,useEffect,useState} from 'react';
-import {API_BASE,PRODUCTS} from './data.js';
+import {ordersApi,PRODUCTS} from './data.js';
 const Ctx=createContext();export const useStore=()=>useContext(Ctx);
 export const RATE=83; // sample rate: 1 USD = 83 INR
 const read=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}};
@@ -19,8 +19,7 @@ const refreshNotifications=useCallback(async()=>{
   if(!user?.email){setProcessingOrders([]);return}
   let list=[];
   try{
-    const r=await fetch(`${API_BASE}/api/orders`);
-    if(r.ok){const d=await r.json();if(Array.isArray(d.orders))list=d.orders}
+    list=await ordersApi.list();
   }catch{}
   if(!list.length)list=read('bp_orders',[]);
   const email=user.email.toLowerCase();
