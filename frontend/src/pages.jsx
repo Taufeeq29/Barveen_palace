@@ -25,11 +25,11 @@ export function About(){return <>
 <div><p className="text-gold uppercase tracking-[.3em] text-xs">Our Story</p><h2 className="h2 mt-2">A Palace of Style</h2><p className="mt-4 text-charcoal/80">Barveen Palace was created with a simple idea: every member of the family deserves to feel royal. From playful outfits for boys and girls to refined tailoring for men and women, and comfortable, dignified wear for our elders, our collections are chosen with care.</p><p className="mt-3 text-charcoal/80">Alongside ready-to-wear, we offer quality fabrics and materials for those who love to design their own look.</p></div></section>
 <section className="bg-white py-16"><div className="wrap"><Title k="Our Mission" t="Fashion for Every Generation"/><div className="grid md:grid-cols-3 gap-6 text-center">{[['Fashionable','Current, elegant styles for every occasion.'],['Quality','Fabrics and finishing built to last.'],['For Everyone','Boys, girls, men, women and elders, all under one roof.']].map(([a,b])=><div key={a} className="border border-gold/40 p-8"><h3 className="font-serif text-2xl font-bold text-gold">{a}</h3><p className="mt-2 text-charcoal/70">{b}</p></div>)}</div></div></section>
 <section className="wrap py-16 text-center"><Link to="/products" className="btn-gold">Explore Our Collections</Link></section></>}
-export function Products(){const [params,setParams]=useSearchParams();const {query,setQuery}=useStore();const [sel,setSel]=useState(null);const [sort,setSort]=useState('default');
+export function Products(){const [params,setParams]=useSearchParams();const {query,setQuery,products}=useStore();const [sel,setSel]=useState(null);const [sort,setSort]=useState('default');
 const cat=params.get('cat')||'all',view=params.get('view')||'all';
 const set=(k,v)=>{const n=new URLSearchParams(params);v==='all'?n.delete(k):n.set(k,v);setParams(n)};
 const q=query.trim().toLowerCase();
-let list=PRODUCTS.filter(p=>(cat==='all'||p.cat===cat)&&(view==='all'||(view==='new'?p.isNew:p.popular))&&(!q||p.name.toLowerCase().includes(q)||p.category.toLowerCase().includes(q)));
+let list=products.filter(p=>(cat==='all'||p.cat===cat)&&(view==='all'||(view==='new'?p.isNew:p.popular))&&(!q||p.name.toLowerCase().includes(q)||p.category.toLowerCase().includes(q)));
 if(sort==='low')list=[...list].sort((a,b)=>a.price-b.price);if(sort==='high')list=[...list].sort((a,b)=>b.price-a.price);
 const chip=(on)=>`px-4 py-2 text-sm border ${on?'bg-royal text-gold border-royal':'border-charcoal/30 hover:border-gold'}`;
 return <><section className="bg-royal text-center py-14 px-4"><h1 className="font-serif text-5xl font-bold text-gold">Our Collections</h1></section>
@@ -296,7 +296,29 @@ const STATUS_STYLE={
 const ADMIN_EMAIL=(import.meta.env?.VITE_ADMIN_EMAIL||'parveentaufeeq9@gmail.com').trim().toLowerCase();
 const ADMIN_PASSWORD=import.meta.env?.VITE_ADMIN_PASSWORD||'12345678';
 export function Admin(){
-  const {money}=useStore();
+  const {money,customProducts,addProduct,removeProduct}=useStore();
+  const [tab,setTab]=useState('orders');
+  const [prodForm,setProdForm]=useState({cat:'boys',name:'',desc:'',price:'',img1:'',img2:'',img3:''});
+  const [prodErr,setProdErr]=useState('');
+  const [prodOk,setProdOk]=useState('');
+  const onFile=(key,file)=>{
+    if(!file)return;
+    const r=new FileReader();
+    r.onload=()=>setProdForm(f=>({...f,[key]:String(r.result||'')}));
+    r.readAsDataURL(file);
+  };
+  const submitProduct=e=>{
+    e.preventDefault();
+    setProdOk('');
+    if(!prodForm.name.trim()||!prodForm.desc.trim()||Number(prodForm.price)<=0||!prodForm.img1.trim()){
+      setProdErr('Please fill name, description, valid price, and at least Image 1.');
+      return;
+    }
+    setProdErr('');
+    addProduct({cat:prodForm.cat,name:prodForm.name,desc:prodForm.desc,price:prodForm.price,images:[prodForm.img1,prodForm.img2,prodForm.img3]});
+    setProdForm({cat:prodForm.cat,name:'',desc:'',price:'',img1:'',img2:'',img3:''});
+    setProdOk('Product added! It is now live on the Products page.');
+  };
   const [authed,setAuthed]=useState(()=>{try{return sessionStorage.getItem('bp_admin_ok')==='1'}catch{return false}});
   const [adminEmail,setAdminEmail]=useState('');
   const [pass,setPass]=useState('');
@@ -392,6 +414,10 @@ export function Admin(){
     </section>
     <div className="wrap py-10 space-y-8">
       <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex gap-2">
+          <button onClick={()=>setTab('orders')} className={`px-4 py-2 text-sm font-semibold border ${tab==='orders'?'bg-royal text-gold border-royal':'border-charcoal/30 hover:border-gold'}`}>Orders ({orders.length})</button>
+          <button onClick={()=>setTab('products')} className={`px-4 py-2 text-sm font-semibold border ${tab==='products'?'bg-royal text-gold border-royal':'border-charcoal/30 hover:border-gold'}`}>Add Products ({customProducts.length})</button>
+        </div>
         <span className={`text-xs font-semibold px-3 py-1 border rounded-sm ${apiMode!=='local'?'bg-emerald-50 text-emerald-800 border-emerald-300':'bg-amber-50 text-amber-800 border-amber-300'}`}>
           {apiMode==='supabase'?'Supabase Connected (Direct)':apiMode==='api'?'Backend API Connected (/api/orders)':'Local Browser Fallback (Backend Offline)'}
         </span>
@@ -400,6 +426,64 @@ export function Admin(){
           <button onClick={()=>{try{sessionStorage.removeItem('bp_admin_ok')}catch{}setAuthed(false)}} className="text-sm underline text-charcoal/70 px-3 py-2">Lock</button>
         </div>
       </div>
+
+      {tab==='products'?(
+        <div className="grid lg:grid-cols-2 gap-8 items-start">
+          <form onSubmit={submitProduct} className="bg-white border border-gold/40 p-6 space-y-4">
+            <h2 className="font-serif text-2xl font-bold text-royal">Add New Product</h2>
+            <div>
+              <label className="block text-sm font-medium mb-1" htmlFor="p-cat">Category</label>
+              <select id="p-cat" value={prodForm.cat} onChange={e=>setProdForm({...prodForm,cat:e.target.value})} className="w-full border border-charcoal/30 p-3 bg-white focus:outline-none focus:border-gold">
+                {CATS.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}
+              </select>
+            </div>
+            <div>
+              <label className="block text-sm font-medium mb-1" htmlFor="p-name">Product Name</label>
+              <input id="p-name" value={prodForm.name} onChange={e=>setProdForm({...prodForm,name:e.target.value})} placeholder="e.g. Royal Silk Kurta" className="w-full border border-charcoal/30 p-3 bg-white focus:outline-none focus:border-gold"/>
+            </div>
+            <div>
+              <label className="block text-sm font-medium mb-1" htmlFor="p-desc">Description</label>
+              <textarea id="p-desc" rows="3" value={prodForm.desc} onChange={e=>setProdForm({...prodForm,desc:e.target.value})} placeholder="Short product description…" className="w-full border border-charcoal/30 p-3 bg-white focus:outline-none focus:border-gold"/>
+            </div>
+            <div>
+              <label className="block text-sm font-medium mb-1" htmlFor="p-price">Price (₹ INR)</label>
+              <input id="p-price" type="number" min="1" value={prodForm.price} onChange={e=>setProdForm({...prodForm,price:e.target.value})} placeholder="e.g. 1999" className="w-full border border-charcoal/30 p-3 bg-white focus:outline-none focus:border-gold"/>
+            </div>
+            {[['img1','Image 1 (Required)'],['img2','Image 2 (Optional)'],['img3','Image 3 (Optional)']].map(([k,lbl])=>(
+              <div key={k} className="space-y-1">
+                <label className="block text-sm font-medium">{lbl}</label>
+                <div className="flex gap-2 items-center">
+                  <input value={prodForm[k]} onChange={e=>setProdForm({...prodForm,[k]:e.target.value})} placeholder="Paste image URL or upload below" className="flex-1 border border-charcoal/30 p-2.5 text-sm bg-white focus:outline-none focus:border-gold"/>
+                  <input type="file" accept="image/*" onChange={e=>onFile(k,e.target.files?.[0])} className="text-xs w-44"/>
+                </div>
+              </div>
+            ))}
+            {prodErr&&<p className="text-red-700 text-sm">{prodErr}</p>}
+            {prodOk&&<p role="status" className="bg-emerald-50 border border-emerald-300 text-emerald-800 px-3 py-2 text-sm">{prodOk}</p>}
+            <button type="submit" className="btn-gold w-full text-center">Add Product to Store</button>
+          </form>
+          <div className="bg-white border border-gold/40 p-6 space-y-4">
+            <h2 className="font-serif text-2xl font-bold text-royal">Added Products ({customProducts.length})</h2>
+            {customProducts.length===0?(
+              <p className="text-sm text-charcoal/60">No custom products added yet.</p>
+            ):(
+              <div className="space-y-3">
+                {customProducts.map(p=>(
+                  <div key={p.id} className="flex gap-3 items-center border-b border-gold/20 pb-3">
+                    <Img src={imgUrl(p)} alt={p.name} className="w-14 h-16 object-cover rounded-sm"/>
+                    <div className="flex-1 min-w-0">
+                      <p className="font-semibold text-sm truncate">{p.name}</p>
+                      <p className="text-xs text-charcoal/60">{p.category} · {money(p.price)} · {p.images?.length||1} image(s)</p>
+                    </div>
+                    <button onClick={()=>removeProduct(p.id)} className="text-xs text-red-700 underline">Delete</button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      ):(
+      <>
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         {[
@@ -458,6 +542,8 @@ export function Admin(){
             </div>
           ))}
         </div>
+      )}
+      </>
       )}
     </div>
   </>;
