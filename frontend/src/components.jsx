@@ -86,6 +86,8 @@ return <article className="bg-white border border-gold/20 hover:border-gold tran
 <div className="flex gap-2 mt-3"><button className="btn-gold flex-1 !px-3" onClick={()=>add(p)}>Add to Cart</button><button className="border border-royal px-3 text-sm hover:bg-royal hover:text-gold transition" onClick={()=>onView(p)}>View Details</button></div></div></article>}
 export function DetailModal({p,onClose}){
   const {add,money}=useStore();
+  const [imgIdx,setImgIdx]=useState(0);
+  useEffect(()=>{setImgIdx(0)},[p]);
   useEffect(()=>{
     if(!p)return;
     const onKey=e=>{if(e.key==='Escape')onClose()};
@@ -93,8 +95,13 @@ export function DetailModal({p,onClose}){
     return ()=>window.removeEventListener('keydown',onKey);
   },[p,onClose]);
   if(!p)return null;
+  const gallery=p.images?.length?p.images:[imgUrl(p)];
+  const activeSrc=gallery[imgIdx]||gallery[0];
   return <div className="fixed inset-0 z-50 flex items-center justify-center p-4"><div className="absolute inset-0 bg-black/70" onClick={onClose}/>
-<div role="dialog" aria-modal="true" className="relative bg-ivory max-w-3xl w-full max-h-[90vh] overflow-y-auto grid md:grid-cols-2"><Img src={imgUrl(p)} alt={p.name} eager className="w-full h-72 md:h-full object-cover"/>
+<div role="dialog" aria-modal="true" className="relative bg-ivory max-w-3xl w-full max-h-[90vh] overflow-y-auto grid md:grid-cols-2">
+<div className="flex flex-col"><Img src={activeSrc} alt={p.name} eager className="w-full h-72 md:h-full object-cover"/>
+{gallery.length>1&&<div className="flex gap-2 p-2 bg-royal/5">{gallery.map((g,i)=><button key={i} type="button" onClick={()=>setImgIdx(i)} className={`w-14 h-14 overflow-hidden border-2 ${i===imgIdx?'border-gold':'border-transparent opacity-70'}`}><Img src={g} alt={`${p.name} ${i+1}`} className="w-full h-full object-cover"/></button>)}</div>}
+</div>
 <div className="p-6"><button aria-label="Close" className="absolute top-3 right-3 text-2xl bg-ivory/80 px-2" onClick={onClose}>✕</button><p className="text-xs uppercase tracking-widest text-gold">{p.category}</p><h2 className="font-serif text-3xl font-bold mt-1">{p.name}</h2><p className="text-xl font-semibold mt-3">{money(p.price)}</p>
 <p className="mt-4 text-charcoal/80">{p.desc} Crafted with care by Barveen Palace for lasting comfort and elegant style.</p><p className="mt-3 text-sm text-charcoal/60">{p.isNew?'New arrival · ':''}{p.popular?'Popular choice':'Everyday favourite'}</p>
 <button className="btn-gold mt-6 w-full" onClick={()=>{add(p);onClose()}}>Add to Cart</button></div></div></div>;
