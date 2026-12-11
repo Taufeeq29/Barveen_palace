@@ -2,6 +2,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { MongoClient } from 'mongodb';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -23,9 +24,20 @@ if (fs.existsSync(ENV_FILE)) {
 }
 
 const PORT = Number(process.env.PORT || 5000);
+const MONGODB_URI = process.env.MONGODB_URI || '';
 const SUPABASE_URL = (process.env.SUPABASE_URL || '').replace(/\/$/, '');
 const SUPABASE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_PUBLISHABLE_KEY || '';
-const useSupabase = Boolean(SUPABASE_URL && SUPABASE_KEY);
+const useMongo = Boolean(MONGODB_URI);
+const useSupabase = !useMongo && Boolean(SUPABASE_URL && SUPABASE_KEY);
+
+let mongoOrdersCol = null;
+async function getOrdersCollection() {
+  if (mongoOrdersCol) return mongoOrdersCol;
+  const client = new MongoClient(MONGODB_URI);
+  await client.connect();
+  mongoOrdersCol = client.db('barveen_palace').collection('orders');
+  return mongoOrdersCol;
+}
 
 const VALID_STATUSES = ['Pending', 'Processing', 'Shipped', 'Delivered', 'Cancelled'];
 
@@ -125,12 +137,23 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (pathname === '/api/health' && req.method === 'GET') {
-    return sendJson(res, 200, { ok: true, storage: useSupabase ? 'supabase' : 'json' });
+    return sendJson(res, 200, { ok: true, storage: useMongo ? 'mongodb' : useSupabase ? 'supabase' : 'json' });
   }
 
   if (pathname === '/api/orders' && req.method === 'GET') {
     const status = url.searchParams.get('status');
     try {
+      if (useMongo) {
+        const col = await getOrdersCollection();
+        const filter = status && status !== 'All' ? { status } : {};
+        const docs = await col.find(filter, { projection: { _id: 0 } }).sort({ createdAt: -1 }).toArray();
+        return sendJson(res, 200, { orders: docs });
+      }
+      if (useMongo) {
+        const col = await getOrdersCollection();
+        await col.insertOne({ ...order });
+        return sendJson(res, 201, { order });
+      }
       if (useSupabase) {
         let query = 'orders?select=*&order=created_at.desc';
         if (status && status !== 'All') query += `&status=eq.${encodeURIComponent(status)}`;
@@ -160,6 +183,11 @@ const server = http.createServer(async (req, res) => {
         status: 'Pending',
         createdAt: new Date().toISOString()
       };
+      if (useMongo) {
+        const col = await getOrdersCollection();
+        await col.insertOne({ ...order });
+        return sendJson(res, 201, { order });
+      }
       if (useSupabase) {
         const rows = await sbFetch('orders', {
           method: 'POST',
@@ -193,6 +221,16 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 400, { error: 'Invalid status' });
       }
       const updatedAt = new Date().toISOString();
+      if (useMongo) {
+        const col = await getOrdersCollection();
+        const result = await col.findOneAndUpdate(
+          { id },
+          { $set: { status: data.status, updatedAt } },
+          { returnDocument: 'after', projection: { _id: 0 } }
+        );
+        if (!result) return sendJson(res, 404, { error: 'Order not found' });
+        return sendJson(res, 200, { order: result });
+      }
       if (useSupabase) {
         const rows = await sbFetch(`orders?id=eq.${encodeURIComponent(id)}`, {
           method: 'PATCH',
@@ -216,6 +254,12 @@ const server = http.createServer(async (req, res) => {
   if (pathname.startsWith('/api/orders/') && req.method === 'DELETE') {
     const id = decodeURIComponent(pathname.slice('/api/orders/'.length));
     try {
+      if (useMongo) {
+        const col = await getOrdersCollection();
+        const r = await col.deleteOne({ id });
+        if (!r.deletedCount) return sendJson(res, 404, { error: 'Order not found' });
+        return sendJson(res, 200, { ok: true });
+      }
       if (useSupabase) {
         await sbFetch(`orders?id=eq.${encodeURIComponent(id)}`, { method: 'DELETE' });
         return sendJson(res, 200, { ok: true });
@@ -249,5 +293,5 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(PORT, () => {
-  console.log(`Barveen Palace backend listening on http://localhost:${PORT} (storage: ${useSupabase ? 'supabase' : 'json'})`);
+  console.log(`Barveen Palace backend listening on http://localhost:${PORT} (storage: ${useMongo ? 'mongodb' : useSupabase ? 'supabase' : 'json'})`);
 });
