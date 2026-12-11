@@ -1,16 +1,19 @@
 import {createContext,useCallback,useContext,useEffect,useState} from 'react';
-import {ordersApi,PRODUCTS} from './data.js';
+import {CATS,ordersApi,PRODUCTS} from './data.js';
 const Ctx=createContext();export const useStore=()=>useContext(Ctx);
 export const RATE=83; // sample rate: 1 USD = 83 INR
 const read=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}};
 export function StoreProvider({children}){
 const [currency,setCurrency]=useState(()=>read('bp_cur','INR'));
 const [cart,setCart]=useState(()=>read('bp_cart',[]).filter(i=>PRODUCTS.some(p=>p.id===i.id)));
+const [customProducts,setCustomProducts]=useState(()=>read('bp_products',[]));
+const products=[...customProducts,...PRODUCTS];
 const [user,setUser]=useState(()=>read('bp_user',null));
 const [members,setMembers]=useState(()=>read('bp_members',[]));
 const [processingOrders,setProcessingOrders]=useState([]);
 const [cartOpen,setCartOpen]=useState(false);const [query,setQuery]=useState('');
 useEffect(()=>{try{localStorage.setItem('bp_cart',JSON.stringify(cart))}catch{}},[cart]);
+useEffect(()=>{try{localStorage.setItem('bp_products',JSON.stringify(customProducts))}catch{}},[customProducts]);
 useEffect(()=>{try{localStorage.setItem('bp_cur',JSON.stringify(currency))}catch{}},[currency]);
 useEffect(()=>{try{if(user)localStorage.setItem('bp_user',JSON.stringify(user));else localStorage.removeItem('bp_user')}catch{}},[user]);
 useEffect(()=>{try{localStorage.setItem('bp_members',JSON.stringify(members))}catch{}},[members]);
@@ -63,8 +66,27 @@ const login=({email,password})=>{
   return {ok:true};
 };
 
+const addProduct=({cat,name,desc,price,images})=>{
+  const catObj=CATS.find(c=>c.id===cat)||CATS[0];
+  const cleanImgs=(images||[]).map(s=>s.trim()).filter(Boolean).slice(0,3);
+  const item={
+    id:`custom-${Date.now()}`,
+    cat:catObj.id,
+    category:catObj.name,
+    name:name.trim(),
+    desc:desc.trim(),
+    price:Number(price),
+    isNew:true,
+    popular:false,
+    images:cleanImgs,
+    img:cleanImgs[0]
+  };
+  setCustomProducts(prev=>[item,...prev]);
+  return item;
+};
+const removeProduct=id=>setCustomProducts(prev=>prev.filter(p=>p.id!==id));
 const logout=()=>{setUser(null);setProcessingOrders([])};
-const items=cart.map(i=>({...PRODUCTS.find(p=>p.id===i.id),qty:i.qty}));
+const items=cart.map(i=>({...products.find(p=>p.id===i.id),qty:i.qty})).filter(i=>i.id);
 const count=items.reduce((s,i)=>s+i.qty,0);const subtotal=items.reduce((s,i)=>s+i.qty*i.price,0);
 const money=n=>currency==='INR'?'₹'+n.toLocaleString('en-IN'):'$'+(n/RATE).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
-return <Ctx.Provider value={{currency,setCurrency,items,count,subtotal,add,setQty,remove,clearCart,user,login,register,logout,processingOrders,refreshNotifications,cartOpen,setCartOpen,query,setQuery,money}}>{children}</Ctx.Provider>}
+return <Ctx.Provider value={{currency,setCurrency,items,count,subtotal,add,setQty,remove,clearCart,products,customProducts,addProduct,removeProduct,user,login,register,logout,processingOrders,refreshNotifications,cartOpen,setCartOpen,query,setQuery,money}}>{children}</Ctx.Provider>}
